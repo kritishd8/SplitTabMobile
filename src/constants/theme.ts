@@ -6,8 +6,8 @@ export const COLORS = {
   accent: '#ffffff',
   accentDark: '#ffffff',
   text: '#ffffff',
-  textMuted: '#888',
-  textDim: '#666',
+  textMuted: '#929292',
+  textDim: '#888888',
   danger: '#ff5555',
   success: '#55cc88',
 };
@@ -34,8 +34,8 @@ export const FONT_SIZES = {
 };
 
 export const FONT_FAMILY = {
-  regular: 'System',
-  medium: 'System',
-  bold: 'System',
-  mono: 'System',
+  regular: 'NeueMachina-Regular',
+  medium: 'NeueMachina-Regular',
+  bold: 'NeueMachina-Ultrabold',
+  mono: 'NeueMachina-Regular',
 };

@@ -6,7 +6,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   TextInput,
-  Dimensions,
+  useWindowDimensions,
 } from 'react-native';
 import { useApp } from '../context/AppContext';
 import { COLORS, SIZES, FONT_SIZES, FONT_FAMILY } from '../constants/theme';
@@ -23,10 +23,14 @@ import {
 } from '../utils/calculations';
 import { getInitials } from '../utils/helpers';
 
-const { width: screenWidth } = Dimensions.get('window');
+interface AssignScreenProps {
+  onPersonNavTouchStart?: () => void;
+}
 
-export const AssignScreen: React.FC = () => {
+export const AssignScreen: React.FC<AssignScreenProps> = ({ onPersonNavTouchStart }) => {
   const { state, dispatch } = useApp();
+  const { width: screenWidth } = useWindowDimensions();
+  const compactLayout = screenWidth < 520;
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [tempValue, setTempValue] = useState<string>('');
 
@@ -35,6 +39,20 @@ export const AssignScreen: React.FC = () => {
 
   const setAssignment = (personId: string, itemId: string, quantity: number) => {
     dispatch({ type: 'SET_ASSIGNMENT', payload: { personId, itemId, quantity } });
+  };
+
+  const splitItemEqually = (itemId: string) => {
+    const item = state.items.find(entry => entry.id === itemId);
+    if (!item || !state.people.length) return;
+    const total = Math.round(item.quantity * 100) / 100;
+    const share = Math.floor((total / state.people.length) * 100) / 100;
+    state.people.forEach((person, index) => {
+      const quantity = index === state.people.length - 1
+        ? Math.round((total - share * (state.people.length - 1)) * 100) / 100
+        : share;
+      setAssignment(person.id, itemId, quantity);
+    });
+    hapticMedium();
   };
 
   const selectPerson = (index: number) => {
@@ -123,6 +141,7 @@ export const AssignScreen: React.FC = () => {
         showsHorizontalScrollIndicator={false}
         style={styles.personNav}
         contentContainerStyle={styles.personNavContent}
+        onTouchStart={onPersonNavTouchStart}
       >
         {state.people.map((person, index) => (
           <TouchableOpacity
@@ -168,7 +187,7 @@ export const AssignScreen: React.FC = () => {
             const isAssigned = currentQty > 0;
 
             return (
-              <View key={item.id} style={[styles.itemCard, isAssigned && styles.itemCardAssigned]}>
+              <View key={item.id} style={[styles.itemCard, compactLayout && styles.itemCardCompact, isAssigned && styles.itemCardAssigned]}>
                 <View style={styles.itemLeft}>
                   <Text style={styles.itemName}>{item.name || 'Unnamed item'}</Text>
                   <Text style={styles.itemRemaining}>
@@ -177,11 +196,14 @@ export const AssignScreen: React.FC = () => {
                     <Text style={styles.itemPrice}>@{formatCurrency(item.unitPrice)} each</Text>
                   </Text>
                 </View>
-                <View style={styles.qtyControl}>
+                <View style={[styles.assignmentActions, compactLayout && styles.assignmentActionsCompact]}>
+                  <View style={styles.qtyControl}>
                   <TouchableOpacity
                     style={[styles.qtyButton, currentQty <= 0 && styles.qtyButtonDisabled]}
                     onPress={() => adjustAssignment(item.id, -0.5)}
                     disabled={currentQty <= 0}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove half a ${item.name || 'item'} from ${currentPerson.name}`}
                   >
                     <Text style={[styles.qtyButtonText, currentQty <= 0 && styles.qtyButtonTextDisabled]}>−</Text>
                   </TouchableOpacity>
@@ -197,7 +219,12 @@ export const AssignScreen: React.FC = () => {
                       selectTextOnFocus
                     />
                   ) : (
-                    <TouchableOpacity onPress={() => startEditingQuantity(item.id)}>
+                    <TouchableOpacity
+                      style={styles.qtyValueButton}
+                      onPress={() => startEditingQuantity(item.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Edit ${item.name || 'item'} quantity for ${currentPerson.name}`}
+                    >
                       <Text style={styles.qtyValue}>
                         {currentQty % 1 === 0 ? currentQty : formatCurrency(currentQty)}
                       </Text>
@@ -207,8 +234,14 @@ export const AssignScreen: React.FC = () => {
                     style={[styles.qtyButton, maxQty <= currentQty && styles.qtyButtonDisabled]}
                     onPress={() => adjustAssignment(item.id, 0.5)}
                     disabled={maxQty <= currentQty}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Add half a ${item.name || 'item'} to ${currentPerson.name}`}
                   >
                     <Text style={[styles.qtyButtonText, maxQty <= currentQty && styles.qtyButtonTextDisabled]}>＋</Text>
+                  </TouchableOpacity>
+                  </View>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Split ${item.name || 'item'} equally`} style={styles.splitButton} onPress={() => splitItemEqually(item.id)}>
+                    <Text style={styles.splitButtonText}>/</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -257,7 +290,7 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZES.xl3,
     fontFamily: FONT_FAMILY.bold,
     fontWeight: '700',
-    lineHeight: 28,
+    lineHeight: 34,
     color: COLORS.text,
   },
   progressSection: {
@@ -291,7 +324,9 @@ const styles = StyleSheet.create({
     paddingRight: SIZES.padding,
   },
   personPill: {
-    paddingVertical: 10,
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingVertical: 8,
     paddingHorizontal: 22,
     borderRadius: 20,
     borderColor: COLORS.border,
@@ -380,6 +415,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
+  itemCardCompact: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 14,
+  },
   itemCardAssigned: {
     borderColor: COLORS.accent,
   },
@@ -403,18 +443,30 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
   },
   qtyControl: {
+    flex: 1,
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
     backgroundColor: COLORS.surface2,
     borderColor: COLORS.border,
     borderWidth: 1,
     borderRadius: SIZES.radiusSm,
+    minHeight: 52,
     overflow: 'hidden',
+  },
+  assignmentActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  assignmentActionsCompact: {
+    width: '100%',
   },
   qtyButton: {
     backgroundColor: 'transparent',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    minWidth: 52,
+    minHeight: 52,
+    paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -423,22 +475,44 @@ const styles = StyleSheet.create({
   },
   qtyButtonText: {
     color: COLORS.text,
-    fontSize: FONT_SIZES.lg,
+    fontSize: FONT_SIZES.xl2,
     fontFamily: FONT_FAMILY.regular,
   },
   qtyButtonTextDisabled: {
     color: COLORS.textDim,
   },
+  splitButton: {
+    width: 52,
+    height: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.surface2,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: SIZES.radiusSm,
+  },
+  splitButtonText: {
+    color: COLORS.textMuted,
+    fontSize: FONT_SIZES.lg,
+    fontFamily: FONT_FAMILY.medium,
+  },
   qtyValue: {
-    minWidth: 30,
+    minWidth: 48,
     textAlign: 'center',
     fontWeight: '500',
     fontSize: FONT_SIZES.base,
     color: COLORS.accent,
     fontFamily: FONT_FAMILY.medium,
   },
+  qtyValueButton: {
+    minWidth: 56,
+    minHeight: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   qtyInput: {
-    minWidth: 60,
+    minWidth: 64,
+    minHeight: 48,
     textAlign: 'center',
     fontWeight: '500',
     fontSize: FONT_SIZES.base,

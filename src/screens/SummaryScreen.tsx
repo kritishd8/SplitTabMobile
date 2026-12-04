@@ -6,7 +6,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   Alert,
-  Share,
 } from 'react-native';
 import { useApp } from '../context/AppContext';
 import { Button } from '../components/Button';
@@ -16,7 +15,6 @@ import {
   getPersonSubtotal, 
   getPersonTotal,
   getBillTotal,
-  isFullyAssigned,
   getRemainingQty,
   formatCurrency
 } from '../utils/calculations';
@@ -25,16 +23,21 @@ import { showSuccessToast, showErrorToast } from '../utils/toast';
 import { hapticLight, hapticMedium, hapticSuccess, hapticError } from '../utils/haptics';
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
-import * as FileSystem from 'expo-file-system';
-import { captureRef } from 'react-native-view-shot';
+import * as Print from 'expo-print';
+import { File, Paths } from 'expo-file-system';
 
 export const SummaryScreen: React.FC = () => {
   const { state, dispatch } = useApp();
   const [showPayerSection, setShowPayerSection] = useState(state.payer !== null);
-  const receiptRef = React.useRef<View>(null);
-
   const unassignedItems = state.items.filter(i => getRemainingQty(i.id, state.items, state.assignments) > 0.001);
-  
+  const billSubtotal = getBillTotal(state.items, { ...state.charges, showCharges: false });
+  const feeForPerson = (personId: string, kind: 'vat' | 'service') => {
+    if (!state.charges.showCharges || !billSubtotal) return 0;
+    const personSub = getPersonSubtotal(personId, state.items, state.assignments);
+    const value = Number(state.charges[`${kind}Percent`]) || 0;
+    const totalFee = state.charges[`${kind}Mode`] === 'unit' ? value : billSubtotal * value / 100;
+    return personSub / billSubtotal * totalFee;
+  };
   const grandTotal = getBillTotal(state.items, state.charges);
   const splitTotal = state.people.reduce((sum, person) => 
     sum + getPersonTotal(person.id, state.items, state.assignments, state.charges), 0
@@ -62,105 +65,63 @@ export const SummaryScreen: React.FC = () => {
   const saveReceipt = async () => {
     try {
       hapticMedium();
-      console.log('Starting receipt capture...');
-      
-      if (!receiptRef.current) {
-        console.error('receiptRef.current is null');
-        hapticError();
-        showErrorToast('Failed to capture receipt');
-        return;
-      }
-
-      console.log('Capturing view...');
-
-      // Capture the receipt as an image
-      const uri = await captureRef(receiptRef.current, {
-        format: 'png',
-        quality: 0.8,
-        result: 'tmpfile',
+      const { html, height } = generateReceiptHtml();
+      const { base64 } = await Print.printToFileAsync({
+        html,
+        width: 226,
+        height,
+        base64: true,
       });
-
-      console.log('Captured URI:', uri);
-
-      // Share the image
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, {
-          mimeType: 'image/png',
-          dialogTitle: 'Share SplitTab Receipt',
-        });
-        hapticSuccess();
-        showSuccessToast('Receipt saved successfully!');
-      } else {
-        hapticSuccess();
-        showSuccessToast('Receipt saved! Check your downloads folder.');
-      }
+      if (!base64) throw new Error('The PDF could not be created.');
+      const receiptFile = new File(Paths.cache, `splittab-receipt-${Date.now()}.pdf`);
+      receiptFile.create({ overwrite: true });
+      await receiptFile.write(base64, { encoding: 'base64' });
+      if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing is unavailable');
+      await Sharing.shareAsync(receiptFile.uri, { mimeType: 'application/pdf', dialogTitle: 'Share SplitTab PDF receipt', UTI: 'com.adobe.pdf' });
+      hapticSuccess();
+      showSuccessToast('PDF receipt ready to share.');
     } catch (error) {
       console.error('Failed to save receipt:', error);
       hapticError();
-      showErrorToast('Failed to save receipt');
+      showErrorToast('Could not share PDF receipt');
     }
   };
 
-  const generateTextReceipt = (): string => {
-    const date = new Date().toLocaleDateString('en-US', { 
-      year: 'numeric', 
-      month: 'long', 
-      day: 'numeric' 
+  const generateReceiptHtml = (): { html: string; height: number } => {
+    const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    const receiptDate = new Date().toLocaleString(undefined, {
+      year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit',
     });
-
-    let receipt = `SplitTab - Bill Split Summary\n`;
-    receipt += `${date}\n`;
-    receipt += `${'─'.repeat(40)}\n\n`;
-
-    state.people.forEach(person => {
-      const assigns = state.assignments[person.id] || [];
-      const sub = getPersonSubtotal(person.id, state.items, state.assignments);
+    const quantityLabel = (quantity: number) => quantity % 1 === 0 ? String(quantity) : String(Number(quantity.toFixed(2)));
+    const itemRows = state.items.map(item => {
+      const name = escapeHtml(item.name || 'Unnamed item');
+      const quantity = Number(item.quantity) || 0;
+      const unitPrice = Number(item.unitPrice) || 0;
+      return `<div class="item"><div class="item-name">${name}</div><div class="item-detail"><span>${quantityLabel(quantity)} × ${formatCurrency(unitPrice)}</span><strong>${formatCurrency(quantity * unitPrice)}</strong></div></div>`;
+    }).join('');
+    const vatTotal = state.people.reduce((sum, person) => sum + feeForPerson(person.id, 'vat'), 0);
+    const serviceTotal = state.people.reduce((sum, person) => sum + feeForPerson(person.id, 'service'), 0);
+    const personSections = state.people.map(person => {
+      const assignments = state.assignments[person.id] || [];
+      const assignedRows = assignments.map(assignment => {
+        const item = state.items.find(entry => entry.id === assignment.itemId);
+        if (!item) return '';
+        const name = escapeHtml(item.name || 'Unnamed item');
+        const amount = (Number(item.unitPrice) || 0) * (Number(assignment.quantity) || 0);
+        return `<div class="split-line"><span>${name} × ${quantityLabel(assignment.quantity)}</span><span>${formatCurrency(amount)}</span></div>`;
+      }).join('');
       const total = getPersonTotal(person.id, state.items, state.assignments, state.charges);
-      const vatAmt = sub * (state.charges.vatPercent || 0) / 100;
-      const svcAmt = sub * (state.charges.servicePercent || 0) / 100;
-
-      receipt += `${person.name}: ${formatCurrency(total)}\n`;
-      
-      if (assigns.length > 0) {
-        assigns.forEach(a => {
-          const item = state.items.find(i => i.id === a.itemId);
-          if (item) {
-            const lineTotal = (item.unitPrice || 0) * (a.quantity || 0);
-            receipt += `  ${item.name} × ${a.quantity % 1 === 0 ? a.quantity : formatCurrency(a.quantity)} = ${formatCurrency(lineTotal)}\n`;
-          }
-        });
-      } else {
-        receipt += `  Nothing assigned\n`;
-      }
-
-      if (vatAmt > 0 || svcAmt > 0) {
-        if (vatAmt > 0) receipt += `  VAT (${state.charges.vatPercent}%): ${formatCurrency(vatAmt)}\n`;
-        if (svcAmt > 0) receipt += `  Service (${state.charges.servicePercent}%): ${formatCurrency(svcAmt)}\n`;
-      }
-      receipt += '\n';
-    });
-
-    receipt += `${'─'.repeat(40)}\n`;
-    receipt += `Grand Total: ${formatCurrency(splitTotal)}\n`;
-
-    if (state.payer !== null) {
-      const payer = state.people.find(p => p.id === state.payer);
-      if (payer) {
-        const others = state.people.filter(p => p.id !== state.payer);
-        if (others.length > 0) {
-          receipt += `\nSettlement (${payer.name} paid):\n`;
-          others.forEach(p => {
-            const owes = getPersonTotal(p.id, state.items, state.assignments, state.charges);
-            receipt += `  ${p.name} owes ${payer.name}: ${formatCurrency(owes)}\n`;
-          });
-        }
-      }
-    }
-
-    receipt += `\nGenerated with SplitTab\n`;
-    receipt += `kritishdhakal.com.np/SplitTab`;
-
-    return receipt;
+      return `<section class="person"><div class="person-heading"><span>${escapeHtml(person.name)}</span><strong>${formatCurrency(total)}</strong></div>${assignedRows || '<div class="muted">No items assigned</div>'}<div class="person-total"><span>AMOUNT DUE</span><strong>${formatCurrency(total)}</strong></div></section>`;
+    }).join('');
+    const payer = state.people.find(person => person.id === state.payer);
+    const settlements = payer
+      ? state.people.filter(person => person.id !== payer.id).map(person => `<div class="split-line"><span>${escapeHtml(person.name)} owes ${escapeHtml(payer.name)}</span><strong>${formatCurrency(getPersonTotal(person.id, state.items, state.assignments, state.charges))}</strong></div>`).join('')
+      : '';
+    const height = Math.min(7200, Math.max(480, 210 + state.items.length * 38 + state.people.length * 62 + Object.values(state.assignments).reduce((sum, assignments) => sum + assignments.length * 18, 0)));
+    const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"/><style>
+      @page{size:80mm ${height}pt;margin:0}*{box-sizing:border-box}html,body{width:80mm;margin:0;background:#fff;color:#171717;font-family:Arial,Helvetica,sans-serif}body{padding:22pt 20pt 18pt}.receipt{width:100%}header{text-align:center;padding:2pt 0 14pt}h1{font-size:19pt;letter-spacing:2.5pt;margin:0 0 5pt;font-weight:800}.subtitle{font-size:7.5pt;letter-spacing:1.3pt;color:#555;margin:0}.meta{display:flex;justify-content:space-between;gap:8pt;font-size:7.5pt;color:#333;margin:2pt 0}.meta-label{color:#777}.rule{border-top:1px dashed #777;margin:10pt 0}.section-label{font-size:7pt;letter-spacing:1.4pt;font-weight:700;color:#555;margin:12pt 0 7pt}.item{padding:3pt 0 7pt;border-bottom:1px dotted #bbb}.item-name{font-size:9pt;font-weight:600;line-height:1.25;overflow-wrap:anywhere}.item-detail,.split-line{display:flex;justify-content:space-between;gap:8pt;font-size:8pt;line-height:1.45;color:#444;margin-top:3pt}.item-detail strong,.split-line strong{font-weight:600;color:#171717;white-space:nowrap}.totals{padding-top:4pt}.total-line{display:flex;justify-content:space-between;gap:8pt;font-size:8.5pt;line-height:1.6;color:#444}.total-line.grand{font-size:12pt;font-weight:800;color:#111;padding-top:6pt}.person{padding:0 0 11pt;margin-bottom:9pt;border-bottom:1px dotted #aaa}.person-heading{display:flex;justify-content:space-between;gap:8pt;font-size:9pt;font-weight:700;margin-bottom:5pt}.person-total{display:flex;justify-content:space-between;border-top:1px solid #888;margin-top:7pt;padding-top:5pt;font-size:7pt;letter-spacing:.7pt}.person-total strong{font-size:9pt;letter-spacing:0}.muted{font-size:8pt;color:#777;padding:4pt 0}.footer{text-align:center;font-size:7pt;color:#555;padding-top:8pt;line-height:1.5}
+    </style></head><body><main class="receipt"><header><h1>SPLITTAB</h1><p class="subtitle">BILL SPLIT RECEIPT</p></header><div class="meta"><span class="meta-label">DATE</span><span>${escapeHtml(receiptDate)}</span></div><div class="rule"></div><div class="section-label">ITEMS</div>${itemRows}<div class="rule"></div><div class="section-label">BILL TOTAL</div><div class="totals"><div class="total-line"><span>Subtotal</span><span>${formatCurrency(billSubtotal)}</span></div>${vatTotal > 0 ? `<div class="total-line"><span>VAT${state.charges.vatMode === 'unit' ? '' : ` (${escapeHtml(String(state.charges.vatPercent))}%)`}</span><span>${formatCurrency(vatTotal)}</span></div>` : ''}${serviceTotal > 0 ? `<div class="total-line"><span>Service${state.charges.serviceMode === 'unit' ? '' : ` (${escapeHtml(String(state.charges.servicePercent))}%)`}</span><span>${formatCurrency(serviceTotal)}</span></div>` : ''}<div class="total-line grand"><span>TOTAL</span><span>${formatCurrency(grandTotal)}</span></div></div><div class="rule"></div><div class="section-label">SPLIT BY PERSON</div>${personSections}${settlements ? `<div class="section-label">SETTLEMENT · ${escapeHtml(payer?.name || '')} PAID</div>${settlements}` : ''}<div class="rule"></div><footer class="footer">Made by kritishd8 on GitHub</footer></main></body></html>`;
+    return { html, height };
   };
 
   const togglePayerSection = () => {
@@ -176,17 +137,17 @@ export const SummaryScreen: React.FC = () => {
   };
 
   const resetApp = () => {
-    hapticError();
-    dispatch({ type: 'RESET_STATE' });
-    showSuccessToast('App reset successfully!');
+    Alert.alert('Start a fresh split?', 'All current bill data will be cleared.', [
+      { text: 'Keep this bill', style: 'cancel' },
+      { text: 'Start over', style: 'destructive', onPress: () => { hapticError(); dispatch({ type: 'RESET_STATE' }); showSuccessToast('Ready for a new split.'); } },
+    ]);
   };
 
   const buildPersonReceipt = (person: any) => {
     const assigns = state.assignments[person.id] || [];
-    const sub = getPersonSubtotal(person.id, state.items, state.assignments);
     const total = getPersonTotal(person.id, state.items, state.assignments, state.charges);
-    const vatAmt = sub * (state.charges.vatPercent || 0) / 100;
-    const svcAmt = sub * (state.charges.servicePercent || 0) / 100;
+    const vatAmt = feeForPerson(person.id, 'vat');
+    const svcAmt = feeForPerson(person.id, 'service');
 
     return (
       <View key={person.id} style={styles.receipt}>
@@ -222,13 +183,13 @@ export const SummaryScreen: React.FC = () => {
           )}
           {vatAmt > 0 && (
             <View style={[styles.receiptLine, styles.subLine]}>
-              <Text style={styles.subItemName}>VAT ({state.charges.vatPercent}%)</Text>
+              <Text style={styles.subItemName}>VAT ({state.charges.vatMode === 'unit' ? 'unit' : `${state.charges.vatPercent}%`})</Text>
               <Text style={styles.subItemPrice}>{formatCurrency(vatAmt)}</Text>
             </View>
           )}
           {svcAmt > 0 && (
             <View style={[styles.receiptLine, styles.subLine]}>
-              <Text style={styles.subItemName}>Service ({state.charges.servicePercent}%)</Text>
+              <Text style={styles.subItemName}>Service ({state.charges.serviceMode === 'unit' ? 'unit' : `${state.charges.servicePercent}%`})</Text>
               <Text style={styles.subItemPrice}>{formatCurrency(svcAmt)}</Text>
             </View>
           )}
@@ -254,7 +215,7 @@ export const SummaryScreen: React.FC = () => {
         </View>
       )}
 
-      <View ref={receiptRef} collapsable={false} style={styles.receiptsContainer}>
+      <View style={styles.receiptsContainer}>
         {state.people.map(person => buildPersonReceipt(person))}
         
         <View style={styles.grandTotal}>
@@ -304,7 +265,7 @@ export const SummaryScreen: React.FC = () => {
         />
         
         <Button
-          title="📷 Save Receipt"
+          title="Download PDF receipt"
           onPress={saveReceipt}
           variant="secondary"
           style={styles.fullWidthButton}
@@ -380,7 +341,7 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZES.xl3,
     fontFamily: FONT_FAMILY.bold,
     fontWeight: '700',
-    lineHeight: 28,
+    lineHeight: 34,
     color: COLORS.text,
   },
   warnBanner: {

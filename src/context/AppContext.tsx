@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { createContext, useContext, useReducer, useEffect } from 'react';
+import { createContext, useContext, useReducer, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Item, Person, Assignment } from '../types';
 import { deepClone, uid } from '../utils/helpers';
@@ -7,8 +7,8 @@ import { deepClone, uid } from '../utils/helpers';
 const DEFAULT_STATE: AppState = {
   step: 1,
   items: [],
-  charges: { vatPercent: 0, servicePercent: 0, showCharges: false },
-  people: [{ id: '1', name: 'Person 1' }],
+  charges: { vatPercent: 0, servicePercent: 0, vatMode: 'percent', serviceMode: 'percent', showCharges: false },
+  people: [],
   nameMode: false,
   assignments: {},
   payer: null,
@@ -75,21 +75,13 @@ const appReducer = (state: AppState, action: AppAction): AppState => {
       
       if (newCount < current) {
         const removed = state.people.slice(newCount);
-        const hasAssign = removed.some(p => (state.assignments[p.id] || []).length > 0);
-        if (hasAssign) {
-          // Clear assignments for removed people
-          const newAssignments = { ...state.assignments };
-          removed.forEach(p => delete newAssignments[p.id]);
-          return {
-            ...state,
-            people: state.people.slice(0, newCount),
-            assignments: newAssignments,
-            currentAssignPerson: Math.min(state.currentAssignPerson, newCount - 1)
-          };
-        }
+        const newAssignments = { ...state.assignments };
+        removed.forEach(p => delete newAssignments[p.id]);
         return {
           ...state,
           people: state.people.slice(0, newCount),
+          assignments: newAssignments,
+          payer: removed.some(person => person.id === state.payer) ? null : state.payer,
           currentAssignPerson: Math.min(state.currentAssignPerson, newCount - 1)
         };
       } else {
@@ -168,6 +160,7 @@ export const useApp = () => {
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }: { children: React.ReactNode }) => {
   const [state, dispatch] = useReducer(appReducer, DEFAULT_STATE);
+  const [hydrated, setHydrated] = useState(false);
 
   // Load state from AsyncStorage on mount
   useEffect(() => {
@@ -176,19 +169,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const storedState = await AsyncStorage.getItem('splittab_state');
         if (storedState) {
           const parsedState = JSON.parse(storedState);
-          // If the loaded state has no people, clear it and use default
-          if (!parsedState.people || parsedState.people.length === 0) {
-            console.log('Clearing corrupted state with no people');
-            await AsyncStorage.removeItem('splittab_state');
-            dispatch({ type: 'LOAD_STATE', payload: DEFAULT_STATE });
-          } else {
-            dispatch({ type: 'LOAD_STATE', payload: parsedState });
-          }
+          dispatch({ type: 'LOAD_STATE', payload: { ...DEFAULT_STATE, ...parsedState, charges: { ...DEFAULT_STATE.charges, ...parsedState.charges } } });
         }
       } catch (error) {
         console.error('Failed to load state:', error);
         // On error, use default state
         dispatch({ type: 'LOAD_STATE', payload: DEFAULT_STATE });
+      } finally {
+        setHydrated(true);
       }
     };
     loadState();
@@ -196,6 +184,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Save state to AsyncStorage whenever it changes
   useEffect(() => {
+    if (!hydrated) return;
     const saveState = async () => {
       try {
         await AsyncStorage.setItem('splittab_state', JSON.stringify(state));
@@ -204,7 +193,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
     saveState();
-  }, [state]);
+  }, [state, hydrated]);
 
   return (
     <AppContext.Provider value={{ state, dispatch }}>

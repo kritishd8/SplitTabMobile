@@ -19,22 +19,21 @@ export const PeopleScreen: React.FC = () => {
   const adjustPeople = (delta: number) => {
     hapticLight();
     const current = state.people.length;
+    if (delta < 0 && current <= 1) return;
     const newCount = Math.max(1, current + delta);
-    
+    const apply = () => dispatch({ type: 'ADJUST_PEOPLE', payload: delta });
     if (newCount < current) {
       const removed = state.people.slice(newCount);
-      const hasAssign = removed.some(p => (state.assignments[p.id] || []).length > 0);
-      
+      const hasAssign = removed.some(person => (state.assignments[person.id] || []).length > 0);
       if (hasAssign) {
-        // Just proceed with removing and show a toast
-        dispatch({ type: 'ADJUST_PEOPLE', payload: delta });
-        // You could add a toast here if needed
-      } else {
-        dispatch({ type: 'ADJUST_PEOPLE', payload: delta });
+        Alert.alert('Remove this person?', 'Their assigned items will become available again.', [
+          { text: 'Keep person', style: 'cancel' },
+          { text: 'Remove', style: 'destructive', onPress: apply },
+        ]);
+        return;
       }
-    } else {
-      dispatch({ type: 'ADJUST_PEOPLE', payload: delta });
     }
+    apply();
   };
 
   const updatePersonName = (id: string, name: string) => {
@@ -126,7 +125,7 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZES.xl3,
     fontFamily: FONT_FAMILY.bold,
     fontWeight: '700',
-    lineHeight: 28,
+    lineHeight: 34,
     color: COLORS.text,
   },
   countRow: {

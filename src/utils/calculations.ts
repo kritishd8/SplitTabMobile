@@ -15,14 +15,30 @@ export const getBillSubtotal = (items: Item[]): number => {
 
 export const getBillTotal = (items: Item[], charges: Charges): number => {
   const sub = getBillSubtotal(items);
-  const vat = sub * (parseFloat(charges.vatPercent.toString()) || 0) / 100;
-  const svc = sub * (parseFloat(charges.servicePercent.toString()) || 0) / 100;
+  if (!charges.showCharges) return sub;
+  const vatValue = parseFloat(charges.vatPercent.toString()) || 0;
+  const svcValue = parseFloat(charges.servicePercent.toString()) || 0;
+  const vat = charges.vatMode === 'unit' ? vatValue : sub * vatValue / 100;
+  const svc = charges.serviceMode === 'unit' ? svcValue : sub * svcValue / 100;
   return sub + vat + svc;
 };
 
 export const getVatMultiplier = (charges: Charges): number => {
-  return 1 + (parseFloat(charges.vatPercent.toString()) || 0) / 100
-             + (parseFloat(charges.servicePercent.toString()) || 0) / 100;
+  if (!charges.showCharges) return 1;
+  return 1
+    + (charges.vatMode === 'unit' ? 0 : (parseFloat(charges.vatPercent.toString()) || 0) / 100)
+    + (charges.serviceMode === 'unit' ? 0 : (parseFloat(charges.servicePercent.toString()) || 0) / 100);
+};
+
+export const getPersonTotalWithCharges = (personId: string, items: Item[], assignments: Record<string, Assignment[]>, charges: Charges): number => {
+  const subtotal = getBillSubtotal(items);
+  const personSubtotal = getPersonSubtotal(personId, items, assignments);
+  if (!subtotal) return 0;
+  const vatValue = parseFloat(charges.vatPercent.toString()) || 0;
+  const serviceValue = parseFloat(charges.servicePercent.toString()) || 0;
+  const vat = charges.vatMode === 'unit' ? vatValue : subtotal * vatValue / 100;
+  const service = charges.serviceMode === 'unit' ? serviceValue : subtotal * serviceValue / 100;
+  return personSubtotal + (personSubtotal / subtotal) * (charges.showCharges ? vat + service : 0);
 };
 
 export const getRemainingQty = (itemId: string, items: Item[], assignments: Record<string, Assignment[]>): number => {
@@ -46,8 +62,7 @@ export const getPersonSubtotal = (personId: string, items: Item[], assignments: 
 };
 
 export const getPersonTotal = (personId: string, items: Item[], assignments: Record<string, Assignment[]>, charges: Charges): number => {
-  const sub = getPersonSubtotal(personId, items, assignments);
-  return sub * getVatMultiplier(charges);
+  return getPersonTotalWithCharges(personId, items, assignments, charges);
 };
 
 export const getAssignedQtyForPerson = (personId: string, itemId: string, assignments: Record<string, Assignment[]>): number => {

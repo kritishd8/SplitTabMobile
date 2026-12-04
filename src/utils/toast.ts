@@ -1,17 +1,10 @@
-import Toast from 'react-native-simple-toast';
+import { Alert, Platform, ToastAndroid } from 'react-native';
 
 export const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
-  switch (type) {
-    case 'success':
-      Toast.show(message, Toast.SHORT);
-      break;
-    case 'error':
-      Toast.show(message, Toast.LONG);
-      break;
-    case 'info':
-    default:
-      Toast.show(message, Toast.SHORT);
-      break;
+  if (Platform.OS === 'android') {
+    ToastAndroid.show(message, type === 'error' ? ToastAndroid.LONG : ToastAndroid.SHORT);
+  } else {
+    Alert.alert(type === 'error' ? 'SplitTab' : 'SplitTab', message);
   }
 };
 

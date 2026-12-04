@@ -18,6 +18,8 @@ export interface Assignment {
 export interface Charges {
   vatPercent: number;
   servicePercent: number;
+  vatMode?: 'percent' | 'unit';
+  serviceMode?: 'percent' | 'unit';
   showCharges: boolean;
 }
 

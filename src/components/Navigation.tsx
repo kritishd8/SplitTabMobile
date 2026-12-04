@@ -29,7 +29,7 @@ export const Navigation: React.FC<NavigationProps> = ({
           title={prevLabel}
           onPress={onBack}
           variant="secondary"
-          style={styles.backButton}
+          style={[styles.backButton, !showNext && styles.fullButton]}
         />
       )}
       
@@ -38,7 +38,7 @@ export const Navigation: React.FC<NavigationProps> = ({
           title={nextLabel}
           onPress={onNext}
           variant="primary"
-          style={styles.nextButton}
+          style={[styles.nextButton, !showBack && styles.fullButton]}
           disabled={nextDisabled}
         />
       )}
@@ -57,11 +57,17 @@ const styles = StyleSheet.create({
     gap: 10,
     backgroundColor: COLORS.bg,
     paddingHorizontal: SIZES.padding,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
   },
   backButton: {
     flex: 1,
   },
   nextButton: {
     flex: 2,
+  },
+  fullButton: {
+    flex: 1,
   },
 });
