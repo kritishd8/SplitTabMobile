@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { isRunningInExpoGo } from 'expo';
 import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import { useApp } from '../context/AppContext';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
@@ -52,9 +53,19 @@ export const ItemsScreen: React.FC = () => {
     if (picked.canceled || !picked.assets?.[0]) return;
     setScanning(true);
     setScanResult(null);
+    let scanStage = 'preparing the selected image';
     try {
+      // Android's system photo picker can return a temporary content:// URI. Re-encode
+      // it into our cache so ML Kit always receives a stable, readable local image.
+      const preparedImage = await ImageManipulator.manipulateAsync(
+        picked.assets[0].uri,
+        [],
+        { compress: 0.95, format: ImageManipulator.SaveFormat.JPEG },
+      );
+      scanStage = 'reading the receipt';
       const { recognizeText } = await import('expo-mlkit-ocr');
-      const recognition = await recognizeText(picked.assets[0].uri);
+      const recognition = await recognizeText(preparedImage.uri);
+      scanStage = 'processing the recognized text';
       const parsed = parseReceipt(recognition.text);
       if (!parsed.items.length) {
         Alert.alert('No items found', 'Try a clear, straight-on photo showing the item names and prices. You can also add items manually.');
@@ -63,11 +74,18 @@ export const ItemsScreen: React.FC = () => {
         hapticSuccess();
       }
     } catch (error) {
-      const message = String(error);
-      if (/ExpoMlkitOcr|native module/i.test(message)) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorCode = typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+      const diagnostic = [errorCode, errorMessage].filter(Boolean).join(' — ').slice(0, 240);
+      if (/ExpoMlkitOcr|native module/i.test(`${errorCode} ${errorMessage}`)) {
         Alert.alert('Receipt scanner unavailable', 'This app build does not include the OCR engine. Install the latest SplitTab standalone APK.');
       } else {
-        Alert.alert('Could not scan receipt', 'Try another photo or enter the items manually.');
+        Alert.alert(
+          'Could not scan receipt',
+          `${scanStage}${diagnostic ? `: ${diagnostic}` : '.'}\n\nTry another photo or enter the items manually.`,
+        );
       }
     } finally {
       setScanning(false);
