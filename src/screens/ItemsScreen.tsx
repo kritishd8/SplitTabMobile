@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { requireOptionalNativeModule } from 'expo';
+import { isRunningInExpoGo } from 'expo';
 import * as ImagePicker from 'expo-image-picker';
 import { useApp } from '../context/AppContext';
 import { Button } from '../components/Button';
@@ -21,10 +21,10 @@ export const ItemsScreen: React.FC = () => {
     dispatch({ type: 'ADD_ITEM', payload: { name: '', quantity: 1, unitPrice: 0 } });
   };
   const chooseReceipt = async (camera: boolean) => {
-    if (!requireOptionalNativeModule('ExpoMlkitOcr')) {
+    if (isRunningInExpoGo()) {
       Alert.alert(
         'Receipt scanning needs the SplitTab app',
-        'Expo Go does not include the on-device OCR engine. Install the SplitTab development APK to scan receipts; you can still split bills manually here.',
+        'Expo Go does not include the on-device OCR engine. Install the SplitTab standalone APK to scan receipts; manual bill splitting works here.',
       );
       return;
     }
@@ -65,7 +65,7 @@ export const ItemsScreen: React.FC = () => {
     } catch (error) {
       const message = String(error);
       if (/ExpoMlkitOcr|native module/i.test(message)) {
-        Alert.alert('Receipt scanning needs the development app', 'You can test manual bill splitting in Expo Go now. Install the SplitTab development build to scan receipts.');
+        Alert.alert('Receipt scanner unavailable', 'This app build does not include the OCR engine. Install the latest SplitTab standalone APK.');
       } else {
         Alert.alert('Could not scan receipt', 'Try another photo or enter the items manually.');
       }
