@@ -51,15 +51,23 @@ export const ItemsScreen: React.FC = () => {
       return;
     }
     if (picked.canceled || !picked.assets?.[0]) return;
+    const selectedAsset = picked.assets[0];
     setScanning(true);
     setScanResult(null);
     let scanStage = 'preparing the selected image';
     try {
       // Android's system photo picker can return a temporary content:// URI. Re-encode
       // it into our cache so ML Kit always receives a stable, readable local image.
+      // Cap the longest edge to keep bitmap decoding safe on lower-memory phones.
+      const longestEdge = Math.max(selectedAsset.width || 0, selectedAsset.height || 0);
+      const resizeActions = longestEdge > 2400
+        ? [{ resize: selectedAsset.width >= selectedAsset.height
+          ? { width: 2400 }
+          : { height: 2400 } }]
+        : [];
       const preparedImage = await ImageManipulator.manipulateAsync(
-        picked.assets[0].uri,
-        [],
+        selectedAsset.uri,
+        resizeActions,
         { compress: 0.95, format: ImageManipulator.SaveFormat.JPEG },
       );
       scanStage = 'reading the receipt';
