@@ -1,42 +1,37 @@
 diff --git a/node_modules/expo-mlkit-ocr/android/src/main/java/expo/modules/mlkitocr/ExpoMlkitOcrModule.kt b/node_modules/expo-mlkit-ocr/android/src/main/java/expo/modules/mlkitocr/ExpoMlkitOcrModule.kt
-index 4d4e7d5..2acc30b 100644
+index 4d4e7d5..9e6d3e6 100644
 --- a/node_modules/expo-mlkit-ocr/android/src/main/java/expo/modules/mlkitocr/ExpoMlkitOcrModule.kt
 +++ b/node_modules/expo-mlkit-ocr/android/src/main/java/expo/modules/mlkitocr/ExpoMlkitOcrModule.kt
-@@ -1,5 +1,7 @@
+@@ -1,12 +1,18 @@
  package expo.modules.mlkitocr
  
 +import android.graphics.Bitmap
 +import android.graphics.BitmapFactory
++import android.graphics.ImageDecoder
  import android.net.Uri
++import android.os.Build
  import com.google.mlkit.vision.common.InputImage
  import com.google.mlkit.vision.text.TextRecognition
-@@ -7,6 +9,7 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
  import expo.modules.kotlin.Promise
  import expo.modules.kotlin.modules.Module
  import expo.modules.kotlin.modules.ModuleDefinition
++import java.io.File
 +import java.io.IOException
  
  class ExpoMlkitOcrModule : Module() {
    override fun definition() = ModuleDefinition {
-@@ -20,12 +23,29 @@ class ExpoMlkitOcrModule : Module() {
+@@ -20,12 +26,21 @@ class ExpoMlkitOcrModule : Module() {
        val context = appContext.reactContext
          ?: return@AsyncFunction promise.reject("NO_CONTEXT", "React context unavailable", null)
  
-+      var failureCode = "IMAGE_LOAD_FAILED"
++      var failureCode = "IMAGE_URI_INVALID"
        try {
 -        val inputImage = InputImage.fromFilePath(context, Uri.parse(uri))
 +        val imageUri = Uri.parse(uri)
-+        val options = BitmapFactory.Options().apply {
-+          inPreferredConfig = Bitmap.Config.ARGB_8888
-+          inMutable = true
-+        }
-+        val bitmap: Bitmap = when (imageUri.scheme) {
-+          "file" -> imageUri.path?.let { BitmapFactory.decodeFile(it, options) }
-+          "content" -> context.contentResolver.openInputStream(imageUri)?.use { input ->
-+            BitmapFactory.decodeStream(input, null, options)
-+          }
-+          else -> null
-+        } ?: throw IOException("Could not decode the selected image URI (${imageUri.scheme ?: "no scheme"})")
++        failureCode = "IMAGE_DECODE_FAILED"
++        val bitmap = decodeBitmap(context, imageUri)
++          ?: throw IOException("Android could not decode the selected ${imageUri.scheme ?: "unknown"} image URI")
 +        failureCode = "IMAGE_CONVERSION_FAILED"
 +        val inputImage = InputImage.fromBitmap(bitmap, 0)
 +        failureCode = "OCR_ENGINE_INIT_FAILED"
@@ -49,7 +44,7 @@ index 4d4e7d5..2acc30b 100644
              val blocks = visionText.textBlocks.map { block ->
                mapOf(
                  "text" to block.text,
-@@ -53,10 +73,11 @@ class ExpoMlkitOcrModule : Module() {
+@@ -53,11 +68,38 @@ class ExpoMlkitOcrModule : Module() {
              promise.resolve(mapOf("text" to visionText.text, "blocks" to blocks))
            }
            .addOnFailureListener { e ->
@@ -62,3 +57,30 @@ index 4d4e7d5..2acc30b 100644
        }
      }
    }
++
++  private fun decodeBitmap(context: android.content.Context, uri: Uri): Bitmap? {
++    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++      val source = when (uri.scheme) {
++        "file" -> uri.path?.let { ImageDecoder.createSource(File(it)) }
++        "content" -> ImageDecoder.createSource(context.contentResolver, uri)
++        else -> null
++      } ?: return null
++      return ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
++        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
++        decoder.isMutableRequired = true
++      }
++    }
++
++    val options = BitmapFactory.Options().apply {
++      inPreferredConfig = Bitmap.Config.ARGB_8888
++      inMutable = true
++    }
++    return when (uri.scheme) {
++      "file" -> uri.path?.let { BitmapFactory.decodeFile(it, options) }
++      "content" -> context.contentResolver.openInputStream(uri)?.use { input ->
++        BitmapFactory.decodeStream(input, null, options)
++      }
++      else -> null
++    }
++  }
+ }
