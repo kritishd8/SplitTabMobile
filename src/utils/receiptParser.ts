@@ -151,7 +151,7 @@ const reconcileQuantityPrices = (items: ScannedItem[], targetSubtotal: number) =
       index,
       reductionCents: Math.round((item.unitPrice - item.unitPriceIfPrintedTotal!) * item.quantity * 100),
     }))
-    .filter(candidate => candidate.reductionCents > 0 && candidate.reductionCents <= differenceCents + tolerance);
+    .filter(candidate => candidate.reductionCents > 0);
   if (!candidates.length) return { items, adjustedPriceCount: 0 };
 
   let sums = new Map<number, number[]>([[0, []]]);
@@ -159,7 +159,7 @@ const reconcileQuantityPrices = (items: ScannedItem[], targetSubtotal: number) =
     const next = new Map(sums);
     for (const [sum, selected] of sums) {
       const candidateSum = sum + candidate.reductionCents;
-      if (candidateSum <= differenceCents + tolerance && !next.has(candidateSum)) {
+      if (!next.has(candidateSum)) {
         next.set(candidateSum, [...selected, candidate.index]);
       }
     }
@@ -173,7 +173,7 @@ const reconcileQuantityPrices = (items: ScannedItem[], targetSubtotal: number) =
   }
 
   const best = [...sums.entries()]
-    .filter(([sum, selected]) => selected.length > 0 && Math.abs(differenceCents - sum) <= tolerance)
+    .filter(([sum, selected]) => selected.length > 0 && Math.abs(differenceCents - sum) < differenceCents - tolerance)
     .sort((a, b) => Math.abs(differenceCents - a[0]) - Math.abs(differenceCents - b[0]))[0];
   if (!best) return { items, adjustedPriceCount: 0 };
 

@@ -164,7 +164,7 @@ export const ItemsScreen: React.FC = () => {
               <View><Text style={styles.reviewTitle}>Review detected items</Text><Text style={styles.reviewSub}>{scanResult.items.length} item{scanResult.items.length === 1 ? '' : 's'} found · check the names and prices</Text></View>
               <TouchableOpacity onPress={() => setScanResult(null)}><Text style={styles.close}>×</Text></TouchableOpacity>
             </View>
-            {scanResult.adjustedPriceCount > 0 && <Text style={styles.detectedCharges}>Adjusted {scanResult.adjustedPriceCount} quantity price{scanResult.adjustedPriceCount === 1 ? '' : 's'} to match the receipt total. Please review.</Text>}
+            {scanResult.adjustedPriceCount > 0 && <Text style={styles.detectedCharges}>Adjusted {scanResult.adjustedPriceCount} quantity price{scanResult.adjustedPriceCount === 1 ? '' : 's'} to better match the receipt total. Please review.</Text>}
             {scanResult.items.map(item => (
               <View key={item.id} style={styles.reviewItem}>
                 <Input value={item.name} placeholder="Item name" onChangeText={name => updateScannedItem(item.id, { name })} style={styles.reviewName} />
