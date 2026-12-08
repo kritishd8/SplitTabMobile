@@ -13,15 +13,75 @@ export type ReceiptScanResult = {
   rawText: string;
 };
 
-const moneyTokens = (line: string) => line.match(/(?:\$|€|£|Rs\.?|NPR\s*)?\s*\d{1,6}(?:[,.]\d{2})?/gi) || [];
-const numeric = (value: string) => Number(value.replace(/,/g, ''));
+const amountPattern = /(?:\$|€|£|Rs\.?|NPR\s*)?\s*(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:[.,]\d{2})?)/gi;
+const moneyTokens = (line: string) => line.match(amountPattern) || [];
+const numeric = (value: string) => {
+  const cleaned = value.replace(/[^\d.,]/g, '');
+  const comma = cleaned.lastIndexOf(',');
+  const dot = cleaned.lastIndexOf('.');
+  if (comma >= 0 && dot >= 0) {
+    return Number(cleaned.slice(0, Math.max(comma, dot)).replace(/[.,]/g, '') + '.' + cleaned.slice(Math.max(comma, dot) + 1));
+  }
+  if (comma >= 0 && cleaned.length - comma - 1 === 2) return Number(cleaned.replace(',', '.'));
+  return Number(cleaned.replace(/,/g, ''));
+};
 const lastMoney = (line: string) => {
   const token = moneyTokens(line).at(-1);
-  return token ? numeric(token.replace(/[^\d.,]/g, '')) : null;
+  return token ? numeric(token) : null;
 };
 const taxLine = (line: string) => /\b(?:c\s*g\s*s\s*t|g\s*c\s*s\s*t|s\s*g\s*s\s*t|i\s*g\s*s\s*t|g\s*s\s*t|cgst|gcst|sgst|igst|gst|vat|tax|cess|levy)\b/i.test(line);
 const serviceLine = (line: string) => /\b(?:service(?:\s*charge|\s*fee)?|gratuity|tip)\b/i.test(line);
 const summaryLine = (line: string) => /\b(sub\s*total|grand\s*total|total|balance|change|cash|card|visa|mastercard|thank\s*you|amount\s*(?:due|paid|payable))\b/i.test(line);
+
+const isAmountOnlyLine = (line: string) => {
+  const withoutAmounts = line.replace(amountPattern, '').replace(/[$€£%\s.,:;#-]/g, '');
+  return withoutAmounts.length === 0 && moneyTokens(line).length > 0;
+};
+
+const amountForLabel = (lines: string[], index: number, label: RegExp) => {
+  const line = lines[index];
+  const match = label.exec(line);
+  if (!match) return null;
+  const rest = line.slice(match.index + match[0].length);
+  const sameLineAmounts = moneyTokens(rest).filter(token => {
+    const tokenIndex = rest.indexOf(token);
+    return !rest.slice(tokenIndex + token.length).trimStart().startsWith('%');
+  });
+  const sameLineAmount = sameLineAmounts.at(-1);
+  if (sameLineAmount) return numeric(sameLineAmount);
+
+  // OCR engines often put the row label and its value in separate blocks/lines.
+  // Only accept adjacent lines that contain a number and no other text.
+  for (const neighborIndex of [index + 1, index - 1]) {
+    if (neighborIndex < 0 || neighborIndex >= lines.length || !isAmountOnlyLine(lines[neighborIndex])) continue;
+    const value = lastMoney(lines[neighborIndex]);
+    if (value !== null) return value;
+  }
+  return null;
+};
+
+const detectReceiptTotal = (lines: string[]) => {
+  const totalLabels = [
+    /\b(?:grand\s*total|net\s*(?:amount|total)|amount\s*(?:due|payable)|balance\s*due)\b/i,
+    /\btotal\s*amount\b/i,
+    /\btotal\b/i,
+    /\bbalance\b/i,
+  ];
+  for (const label of totalLabels) {
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      if (/\b(?:sub\s*total|change|cash|card|visa|mastercard|tax|service)\b/i.test(lines[index])) continue;
+      const amount = amountForLabel(lines, index, label);
+      if (amount !== null && amount > 0) return amount;
+    }
+  }
+  return null;
+};
+
+const detectLabeledCharges = (lines: string[], label: RegExp) => lines.reduce((sum, line, index) => {
+  if (!label.test(line)) return sum;
+  const amount = amountForLabel(lines, index, label);
+  return sum + (amount || 0);
+}, 0);
 
 const indianStateOrTerritory = (line: string) => {
   const normalized = line.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -47,13 +107,13 @@ const parseItem = (line: string): ScannedItem | null => {
   const quantity = quantityMatch ? numeric(quantityMatch[1]) : 1;
   const quantityStart = quantityMatch?.index ?? -1;
   const quantityEnd = quantityMatch ? quantityStart + quantityMatch[0].length : -1;
-  const prices = [...line.matchAll(/(?:\$|€|£|Rs\.?|NPR\s*)?\s*\d{1,6}(?:[,.]\d{2})?/gi)]
+  const prices = [...line.matchAll(new RegExp(amountPattern.source, amountPattern.flags))]
     .filter(match => !(quantityMatch && match.index! >= quantityStart && match.index! < quantityEnd))
-    .map(match => numeric(match[0].replace(/[^\d.,]/g, '')))
+    .map(match => numeric(match[0]))
     .filter(Number.isFinite);
   if (!prices.length) return null;
   const name = line
-    .replace(/(?:\$|€|£|Rs\.?|NPR\s*)?\s*\d{1,6}(?:[,.]\d{2})?/gi, '')
+    .replace(new RegExp(amountPattern.source, amountPattern.flags), '')
     .replace(/\b\d+(?:[.,]\d+)?\s*(?:x|×|pcs?|items?)\b/gi, '')
     .replace(/\b(?:x|×)\b/gi, '')
     .replace(/[|:_-]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -128,10 +188,9 @@ const reconcileQuantityPrices = (items: ScannedItem[], targetSubtotal: number) =
 export const parseReceipt = (text: string): ReceiptScanResult => {
   const lines = text.split(/\r?\n/).map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const parsedItems = lines.map(parseItem).filter((item): item is ScannedItem => !!item);
-  const taxAmount = lines.filter(taxLine).reduce((sum, line) => sum + (lastMoney(line) || 0), 0);
-  const serviceAmount = lines.filter(serviceLine).reduce((sum, line) => sum + (lastMoney(line) || 0), 0);
-  const totalLine = [...lines].reverse().find(line => !taxLine(line) && !serviceLine(line) && !/\bsub\s*total\b/i.test(line) && /\b(grand\s*total|total|balance|amount\s*(?:due|paid|payable))\b/i.test(line));
-  const detectedTotal = totalLine ? lastMoney(totalLine) : null;
+  const taxAmount = detectLabeledCharges(lines, /\b(?:c\s*g\s*s\s*t|g\s*c\s*s\s*t|s\s*g\s*s\s*t|i\s*g\s*s\s*t|g\s*s\s*t|cgst|gcst|sgst|igst|gst|vat|tax|cess|levy)\b/i);
+  const serviceAmount = detectLabeledCharges(lines, /\b(?:service(?:\s*charge|\s*fee)?|gratuity|tip)\b/i);
+  const detectedTotal = detectReceiptTotal(lines);
   const reconciled = detectedTotal !== null
     ? reconcileQuantityPrices(parsedItems, detectedTotal - taxAmount - serviceAmount)
     : { items: parsedItems, adjustedPriceCount: 0 };

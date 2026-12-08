@@ -167,6 +167,7 @@ export const ItemsScreen: React.FC = () => {
             ))}
             {(scanResult.charges.vatAmount > 0 || scanResult.charges.serviceAmount > 0) && <Text style={styles.detectedCharges}>Detected on receipt · VAT {formatCurrency(scanResult.charges.vatAmount)} · Service {formatCurrency(scanResult.charges.serviceAmount)}</Text>}
             {scanResult.detectedTotal !== null && <Text style={[styles.totalCheck, scanTotalMismatch && styles.totalMismatch]}>{scanTotalMismatch ? `Receipt total ${formatCurrency(scanResult.detectedTotal)} · these lines add to ${formatCurrency(scannedSubtotal + scannedChargeTotal)}. Check for missed items or adjustments.` : `Receipt total matches the detected lines · ${formatCurrency(scanResult.detectedTotal)}`}</Text>}
+            {scanResult.detectedTotal === null && <Text style={[styles.totalCheck, styles.totalMismatch]}>Receipt total not found. Quantity prices could not be checked against the bill total.</Text>}
             <View style={styles.reviewActions}>
               <Button title="Discard" variant="secondary" onPress={() => setScanResult(null)} style={styles.reviewAction} />
               <Button title="Add to bill" onPress={importReceipt} disabled={!scanResult.items.length} style={styles.reviewAction} />
