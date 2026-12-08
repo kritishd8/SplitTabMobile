@@ -45,7 +45,7 @@ export const ItemsScreen: React.FC = () => {
     const picker = camera ? ImagePicker.launchCameraAsync : ImagePicker.launchImageLibraryAsync;
     let picked;
     try {
-      picked = await picker({ mediaTypes: ['images'], quality: 0.82 });
+      picked = await picker({ mediaTypes: ['images'], quality: 1, allowsEditing: true });
     } catch {
       Alert.alert('Could not open photos', 'Try again or add the items manually.');
       return;
@@ -140,7 +140,7 @@ export const ItemsScreen: React.FC = () => {
       <View style={styles.scanCard}>
         <View style={styles.scanIcon}><Text style={styles.scanIconText}>↗</Text></View>
         <Text style={styles.scanTitle}>Have a receipt?</Text>
-        <Text style={styles.scanDescription}>Scan it on your phone. We’ll pick out the items and leave the totals and payment details behind.</Text>
+        <Text style={styles.scanDescription}>Crop to the item rows and tax or service lines. Trim the shop header, address, phone numbers and footer codes.</Text>
         <View style={styles.scanActions}>
           <Button title="Take photo" onPress={() => chooseReceipt(true)} disabled={scanning} style={styles.scanButton} />
           <Button title="Choose photo" variant="secondary" onPress={() => chooseReceipt(false)} disabled={scanning} style={styles.scanButton} />
