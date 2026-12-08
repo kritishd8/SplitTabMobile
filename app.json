@@ -33,6 +33,7 @@
           "iosEngine": "auto"
         }
       ],
+      "./plugins/with-tesseract-model",
       [
         "expo-image-picker",
         {
