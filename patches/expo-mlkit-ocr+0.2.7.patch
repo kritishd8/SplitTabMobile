@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-mlkit-ocr/android/src/main/java/expo/modules/mlkitocr/ExpoMlkitOcrModule.kt b/node_modules/expo-mlkit-ocr/android/src/main/java/expo/modules/mlkitocr/ExpoMlkitOcrModule.kt
-index 4d4e7d5..7fb3958 100644
+index 4d4e7d5..6cf1a98 100644
 --- a/node_modules/expo-mlkit-ocr/android/src/main/java/expo/modules/mlkitocr/ExpoMlkitOcrModule.kt
 +++ b/node_modules/expo-mlkit-ocr/android/src/main/java/expo/modules/mlkitocr/ExpoMlkitOcrModule.kt
 @@ -1,12 +1,18 @@
@@ -21,7 +21,7 @@ index 4d4e7d5..7fb3958 100644
  
  class ExpoMlkitOcrModule : Module() {
    override fun definition() = ModuleDefinition {
-@@ -20,12 +26,30 @@ class ExpoMlkitOcrModule : Module() {
+@@ -20,10 +26,40 @@ class ExpoMlkitOcrModule : Module() {
        val context = appContext.reactContext
          ?: return@AsyncFunction promise.reject("NO_CONTEXT", "React context unavailable", null)
  
@@ -41,24 +41,29 @@ index 4d4e7d5..7fb3958 100644
 +        if (bitmap.config != Bitmap.Config.ARGB_8888) {
 +          throw IOException("Android returned an unsupported bitmap format: ${bitmap.config}")
 +        }
-+        val inputImage = InputImage.fromBitmap(bitmap, 0)
++        val imageWidth = bitmap.width and -2
++        val imageHeight = bitmap.height and -2
++        if (imageWidth < 2 || imageHeight < 2) {
++          throw IOException("The selected image is too small for OCR")
++        }
++        val nv21 = bitmapToNv21(bitmap, imageWidth, imageHeight)
++        bitmap.recycle()
++        activeBitmap = null
++        val inputImage = InputImage.fromByteArray(
++          nv21,
++          imageWidth,
++          imageHeight,
++          0,
++          InputImage.IMAGE_FORMAT_NV21,
++        )
 +        failureCode = "OCR_ENGINE_INIT_FAILED"
          val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
  
 +        failureCode = "RECOGNITION_FAILED"
          recognizer.process(inputImage)
            .addOnSuccessListener { visionText ->
-+            bitmap.recycle()
-+            activeBitmap = null
              val blocks = visionText.textBlocks.map { block ->
-               mapOf(
-                 "text" to block.text,
-@@ -53,11 +77,40 @@ class ExpoMlkitOcrModule : Module() {
-             promise.resolve(mapOf("text" to visionText.text, "blocks" to blocks))
-           }
-           .addOnFailureListener { e ->
-+            bitmap.recycle()
-+            activeBitmap = null
+@@ -56,8 +92,69 @@ class ExpoMlkitOcrModule : Module() {
              promise.reject("RECOGNITION_FAILED", e.localizedMessage ?: "Text recognition failed", e)
            }
        } catch (e: Exception) {
@@ -93,5 +98,39 @@ index 4d4e7d5..7fb3958 100644
 +      }
 +      else -> null
 +    }
++  }
++
++  private fun bitmapToNv21(bitmap: Bitmap, width: Int, height: Int): ByteArray {
++    val pixels = IntArray(width * height)
++    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
++
++    val frameSize = width * height
++    val nv21 = ByteArray(frameSize + frameSize / 2)
++    var yIndex = 0
++    var uvIndex = frameSize
++    for (row in 0 until height) {
++      for (column in 0 until width) {
++        val color = pixels[row * width + column]
++        val red = (color shr 16) and 0xff
++        val green = (color shr 8) and 0xff
++        val blue = color and 0xff
++        val y = ((66 * red + 129 * green + 25 * blue + 128) shr 8) + 16
++        nv21[yIndex++] = y.coerceIn(0, 255).toByte()
++
++        if (row % 2 == 0 && column % 2 == 0) {
++          val next = pixels[row * width + column + 1]
++          val below = pixels[(row + 1) * width + column]
++          val diagonal = pixels[(row + 1) * width + column + 1]
++          val averageRed = (red + ((next shr 16) and 0xff) + ((below shr 16) and 0xff) + ((diagonal shr 16) and 0xff)) / 4
++          val averageGreen = (green + ((next shr 8) and 0xff) + ((below shr 8) and 0xff) + ((diagonal shr 8) and 0xff)) / 4
++          val averageBlue = (blue + (next and 0xff) + (below and 0xff) + (diagonal and 0xff)) / 4
++          val v = ((112 * averageRed - 94 * averageGreen - 18 * averageBlue + 128) shr 8) + 128
++          val u = ((-38 * averageRed - 74 * averageGreen + 112 * averageBlue + 128) shr 8) + 128
++          nv21[uvIndex++] = v.coerceIn(0, 255).toByte()
++          nv21[uvIndex++] = u.coerceIn(0, 255).toByte()
++        }
++      }
++    }
++    return nv21
 +  }
  }
