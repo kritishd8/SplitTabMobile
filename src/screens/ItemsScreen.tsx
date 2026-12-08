@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { isRunningInExpoGo } from 'expo';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -9,12 +9,13 @@ import { Input } from '../components/Input';
 import { COLORS, FONT_FAMILY, FONT_SIZES, SIZES } from '../constants/theme';
 import { getBillSubtotal, formatCurrency } from '../utils/calculations';
 import { hapticLight, hapticMedium, hapticSuccess } from '../utils/haptics';
-import { parseReceipt, ReceiptScanResult, ScannedItem } from '../utils/receiptParser';
+import { applyManualReceiptTotal, parseReceipt, ReceiptScanResult, ScannedItem } from '../utils/receiptParser';
 
 export const ItemsScreen: React.FC = () => {
   const { state, dispatch } = useApp();
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<ReceiptScanResult | null>(null);
+  const [manualTotal, setManualTotal] = useState('');
 
   const updateItem = (id: string, updates: Record<string, string | number>) => dispatch({ type: 'UPDATE_ITEM', payload: { id, updates } });
   const addItem = () => {
@@ -79,6 +80,7 @@ export const ItemsScreen: React.FC = () => {
         Alert.alert('No items found', 'Try a clear, straight-on photo showing the item names and prices. You can also add items manually.');
       } else {
         setScanResult(parsed);
+        setManualTotal('');
         hapticSuccess();
       }
     } catch (error) {
@@ -100,6 +102,16 @@ export const ItemsScreen: React.FC = () => {
     }
   };
   const updateScannedItem = (id: string, updates: Partial<ScannedItem>) => setScanResult(current => current ? ({ ...current, items: current.items.map(item => item.id === id ? { ...item, ...updates } : item) }) : current);
+  const applyEnteredTotal = () => {
+    const total = Number(manualTotal.replace(/,/g, '').replace(/[^\d.]/g, ''));
+    if (!Number.isFinite(total) || total <= 0) {
+      Alert.alert('Enter the bill total', 'Type the final amount paid, including tax and service charges.');
+      return;
+    }
+    setScanResult(current => current ? applyManualReceiptTotal(current, total) : current);
+    Keyboard.dismiss();
+    hapticSuccess();
+  };
   const importReceipt = () => {
     if (!scanResult) return;
     scanResult.items.forEach(({ confidence: _confidence, sourceLine: _sourceLine, ...item }) => {
@@ -166,8 +178,15 @@ export const ItemsScreen: React.FC = () => {
               </View>
             ))}
             {(scanResult.charges.vatAmount > 0 || scanResult.charges.serviceAmount > 0) && <Text style={styles.detectedCharges}>Detected on receipt · VAT {formatCurrency(scanResult.charges.vatAmount)} · Service {formatCurrency(scanResult.charges.serviceAmount)}</Text>}
-            {scanResult.detectedTotal !== null && <Text style={[styles.totalCheck, scanTotalMismatch && styles.totalMismatch]}>{scanTotalMismatch ? `Receipt total ${formatCurrency(scanResult.detectedTotal)} · these lines add to ${formatCurrency(scannedSubtotal + scannedChargeTotal)}. Check for missed items or adjustments.` : `Receipt total matches the detected lines · ${formatCurrency(scanResult.detectedTotal)}`}</Text>}
-            {scanResult.detectedTotal === null && <Text style={[styles.totalCheck, styles.totalMismatch]}>Receipt total not found. Quantity prices could not be checked against the bill total.</Text>}
+            {scanResult.detectedTotal !== null && <Text style={[styles.totalCheck, scanTotalMismatch && styles.totalMismatch]}>{scanTotalMismatch ? `${scanResult.totalSource === 'manual' ? 'Entered total' : 'Receipt total'} ${formatCurrency(scanResult.detectedTotal)} · these lines add to ${formatCurrency(scannedSubtotal + scannedChargeTotal)}. Check for missed items or charges.` : `${scanResult.totalSource === 'manual' ? 'Entered total matches' : 'Receipt total matches the detected lines'} · ${formatCurrency(scanResult.detectedTotal)}`}</Text>}
+            {(scanResult.detectedTotal === null || (scanResult.totalSource === 'manual' && scanTotalMismatch)) && <View style={styles.fixBill}>
+              <Text style={styles.fixBillTitle}>{scanResult.totalSource === 'manual' ? 'Try another total' : 'Fix the bill'}</Text>
+              <Text style={styles.fixBillDescription}>Enter the final amount paid, including tax and service. We’ll compare it with the scanned items and check whether quantity prices were read as line totals.</Text>
+              <View style={styles.fixBillRow}>
+                <Input value={manualTotal} onChangeText={setManualTotal} placeholder="Total paid" keyboardType="decimal-pad" accessibilityLabel="Receipt total including tax and service" style={styles.fixBillInput} />
+                <Button title={scanResult.totalSource === 'manual' ? 'Recheck' : 'Check & fix'} onPress={applyEnteredTotal} style={styles.fixBillButton} />
+              </View>
+            </View>}
             <View style={styles.reviewActions}>
               <Button title="Discard" variant="secondary" onPress={() => setScanResult(null)} style={styles.reviewAction} />
               <Button title="Add to bill" onPress={importReceipt} disabled={!scanResult.items.length} style={styles.reviewAction} />
@@ -231,7 +250,7 @@ const styles = StyleSheet.create({
   header: { marginBottom: 24 }, eyebrow: { fontSize: 11, letterSpacing: 2, color: COLORS.accent, marginBottom: 8, fontFamily: FONT_FAMILY.medium, textTransform: 'uppercase' },
   title: { fontSize: 28, fontFamily: FONT_FAMILY.bold, lineHeight: 34, color: COLORS.text },
   scanCard: { backgroundColor: COLORS.surface, borderColor: COLORS.border, borderWidth: 1, borderRadius: SIZES.radius, padding: 16, marginBottom: 16 }, scanIcon: { height: 34, width: 34, borderRadius: 10, backgroundColor: COLORS.surface2, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }, scanIconText: { color: COLORS.text, fontSize: 22, fontFamily: FONT_FAMILY.regular }, scanTitle: { color: COLORS.text, fontFamily: FONT_FAMILY.bold, fontSize: 17 }, scanDescription: { color: COLORS.textMuted, fontFamily: FONT_FAMILY.regular, fontSize: 12, lineHeight: 18, marginTop: 5, marginBottom: 14 }, scanActions: { flexDirection: 'row', gap: 8 }, scanButton: { flex: 1 }, scanning: { flexDirection: 'row', gap: 10, alignItems: 'center', marginTop: 14 }, scanningText: { color: COLORS.textMuted, fontFamily: FONT_FAMILY.regular, fontSize: 12 },
-  review: { borderTopWidth: 1, borderTopColor: COLORS.border, marginTop: 16, paddingTop: 14 }, reviewHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 }, reviewTitle: { color: COLORS.text, fontFamily: FONT_FAMILY.bold, fontSize: 14 }, reviewSub: { color: COLORS.textMuted, fontFamily: FONT_FAMILY.regular, fontSize: 11, marginTop: 4 }, close: { color: COLORS.textMuted, fontSize: 26, lineHeight: 26 }, reviewItem: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: COLORS.border }, reviewName: { marginBottom: 7 }, reviewNumbers: { flexDirection: 'row', alignItems: 'center', gap: 8 }, reviewNumber: { width: 58 }, reviewPrice: { flex: 1 }, multiply: { color: COLORS.textMuted }, remove: { color: COLORS.danger, fontSize: 24, paddingHorizontal: 4 }, checkHint: { color: '#e7bd75', fontSize: 10, fontFamily: FONT_FAMILY.regular, marginTop: 5 }, detectedCharges: { color: COLORS.textMuted, fontFamily: FONT_FAMILY.regular, fontSize: 11, marginTop: 10 }, totalCheck: { color: COLORS.textMuted, fontFamily: FONT_FAMILY.regular, fontSize: 11, lineHeight: 17, marginTop: 10 }, totalMismatch: { color: '#e7bd75' }, reviewActions: { flexDirection: 'row', gap: 8, marginTop: 14 }, reviewAction: { flex: 1 },
+  review: { borderTopWidth: 1, borderTopColor: COLORS.border, marginTop: 16, paddingTop: 14 }, reviewHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 }, reviewTitle: { color: COLORS.text, fontFamily: FONT_FAMILY.bold, fontSize: 14 }, reviewSub: { color: COLORS.textMuted, fontFamily: FONT_FAMILY.regular, fontSize: 11, marginTop: 4 }, close: { color: COLORS.textMuted, fontSize: 26, lineHeight: 26 }, reviewItem: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: COLORS.border }, reviewName: { marginBottom: 7 }, reviewNumbers: { flexDirection: 'row', alignItems: 'center', gap: 8 }, reviewNumber: { width: 58 }, reviewPrice: { flex: 1 }, multiply: { color: COLORS.textMuted }, remove: { color: COLORS.danger, fontSize: 24, paddingHorizontal: 4 }, checkHint: { color: '#e7bd75', fontSize: 10, fontFamily: FONT_FAMILY.regular, marginTop: 5 }, detectedCharges: { color: COLORS.textMuted, fontFamily: FONT_FAMILY.regular, fontSize: 11, marginTop: 10 }, totalCheck: { color: COLORS.textMuted, fontFamily: FONT_FAMILY.regular, fontSize: 11, lineHeight: 17, marginTop: 10 }, totalMismatch: { color: '#e7bd75' }, fixBill: { marginTop: 14, padding: 12, borderWidth: 1, borderColor: COLORS.border, borderRadius: SIZES.radiusSm, backgroundColor: COLORS.surface2 }, fixBillTitle: { color: COLORS.text, fontFamily: FONT_FAMILY.bold, fontSize: 13 }, fixBillDescription: { color: COLORS.textMuted, fontFamily: FONT_FAMILY.regular, fontSize: 11, lineHeight: 16, marginTop: 5, marginBottom: 10 }, fixBillRow: { flexDirection: 'row', alignItems: 'center', gap: 8 }, fixBillInput: { flex: 1 }, fixBillButton: { minWidth: 120 }, reviewActions: { flexDirection: 'row', gap: 8, marginTop: 14 }, reviewAction: { flex: 1 },
   itemCard: { backgroundColor: COLORS.surface, borderColor: COLORS.border, borderWidth: 1, borderRadius: SIZES.radius, padding: 16, marginBottom: 12 }, itemHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }, itemNumber: { fontSize: 10, letterSpacing: 1, color: COLORS.accent, fontFamily: FONT_FAMILY.medium }, itemHeaderRight: { flexDirection: 'row', alignItems: 'center', gap: 10 }, itemTotal: { color: COLORS.accent, fontSize: 16, fontFamily: FONT_FAMILY.bold }, removeButton: { width: 28, height: 28, borderColor: COLORS.border, borderWidth: 1, borderRadius: 7, alignItems: 'center', justifyContent: 'center' }, removeButtonText: { color: COLORS.textMuted, fontSize: 20, lineHeight: 22 }, label: { fontSize: 11, color: COLORS.textMuted, marginBottom: 6, letterSpacing: 0.4, fontFamily: FONT_FAMILY.regular }, nameInput: { marginBottom: 12 }, inputRow: { flexDirection: 'row', gap: 10 }, inputColumn: { flex: 1 }, addButton: { marginBottom: 14 },
   chargeToggle: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 2 }, toggle: { width: 42, height: 24, backgroundColor: COLORS.border, borderRadius: 12, justifyContent: 'center' }, toggleOn: { backgroundColor: COLORS.text }, toggleKnob: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#fff', marginLeft: 3 }, toggleKnobOn: { marginLeft: 21, backgroundColor: COLORS.bg }, toggleText: { color: COLORS.textMuted, fontSize: 12, fontFamily: FONT_FAMILY.regular }, chargeFields: { flexDirection: 'row', gap: 10, marginBottom: 14 }, chargeField: { flex: 1 }, chargeInputRow: { flexDirection: 'row', gap: 6 }, chargeInput: { flex: 1 }, modeButton: { minWidth: 44, backgroundColor: COLORS.surface2, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, justifyContent: 'center', alignItems: 'center' }, modeText: { color: COLORS.text, fontSize: 12, fontFamily: FONT_FAMILY.medium },
   billSummary: { backgroundColor: COLORS.surface, borderColor: COLORS.border, borderWidth: 1, borderRadius: SIZES.radius, padding: 16, marginTop: 6 }, summaryRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 5 }, summaryLabel: { color: COLORS.textMuted, fontSize: 12, fontFamily: FONT_FAMILY.regular }, summaryValue: { color: COLORS.textMuted, fontSize: 12, fontFamily: FONT_FAMILY.regular }, totalRow: { borderTopColor: COLORS.border, borderTopWidth: 1, marginTop: 7, paddingTop: 12, flexDirection: 'row', justifyContent: 'space-between' }, totalLabel: { color: COLORS.text, fontSize: 13, fontFamily: FONT_FAMILY.bold }, totalValue: { color: COLORS.text, fontSize: 16, fontFamily: FONT_FAMILY.bold },

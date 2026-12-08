@@ -9,6 +9,7 @@ export type ReceiptScanResult = {
   items: ScannedItem[];
   charges: { vatAmount: number; serviceAmount: number };
   detectedTotal: number | null;
+  totalSource?: 'ocr' | 'manual';
   adjustedPriceCount: number;
   rawText: string;
 };
@@ -198,7 +199,20 @@ export const parseReceipt = (text: string): ReceiptScanResult => {
     items: reconciled.items,
     charges: { vatAmount: taxAmount, serviceAmount },
     detectedTotal,
+    ...(detectedTotal !== null ? { totalSource: 'ocr' as const } : {}),
     adjustedPriceCount: reconciled.adjustedPriceCount,
     rawText: text,
+  };
+};
+
+export const applyManualReceiptTotal = (result: ReceiptScanResult, total: number): ReceiptScanResult => {
+  const targetSubtotal = total - result.charges.vatAmount - result.charges.serviceAmount;
+  const reconciled = reconcileQuantityPrices(result.items, targetSubtotal);
+  return {
+    ...result,
+    items: reconciled.items,
+    detectedTotal: total,
+    totalSource: 'manual',
+    adjustedPriceCount: reconciled.adjustedPriceCount,
   };
 };
